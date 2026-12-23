@@ -21,7 +21,8 @@ jobs:
       matrix:
         include:
           - platform: macos-universal
-            os: macos-15
+            # Intel, as the Apple Silicon machines can stay unavailable for long; it builds for both
+            os: macos-15-intel
             targets: aarch64-apple-darwin x86_64-apple-darwin
           - platform: windows-x86_64
             os: windows-2022
@@ -92,7 +93,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-2022, ubuntu-22.04]
+        os: [macos-15-intel, windows-2022, ubuntu-22.04]
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
