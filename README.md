@@ -43,6 +43,8 @@ A connection cannot be a destination until that is allowed on the connection its
 
 Choose **Zipped backup file** under **Copy to** to save the tables instead of copying them into a database. Every run adds a file such as `Refresh shop 2026-12-23 07-00-00.zip` to the folder, holding one SQL file. Set **Backups to keep** to remove the job's oldest files after a successful run; leave it empty to keep them all.
 
+The folder can be one that OneDrive, iCloud Drive or a similar app syncs. On macOS, a file only appears there once it is complete, as long as the folder is on the startup disk.
+
 To restore one, which replaces the tables it contains:
 
 ```bash

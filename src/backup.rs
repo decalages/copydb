@@ -1,12 +1,16 @@
 //! Saving tables to a zipped SQL file.
 //!
 //! The file is written under a temporary name and gets its final name only
-//! when it is complete.
+//! when it is complete. On macOS it is also written outside the folder when
+//! possible: OneDrive, iCloud Drive and the like upload files while they are
+//! being written, which makes the writes time out.
 
 use std::{
     fs,
-    io::{BufWriter, Write as _},
+    io::{self, BufWriter, Write as _},
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 use anyhow::{Context as _, Result, anyhow, ensure};
@@ -28,6 +32,8 @@ use crate::{
 /// Small enough to restore into servers with a low `max_allowed_packet`.
 const BATCH_BYTES: usize = 512 * 1024;
 const TIME_FORMAT: &str = "%Y-%m-%d %H-%M-%S";
+/// Waits between attempts to move the file into a folder that is slow to answer.
+const MOVE_RETRIES: [Duration; 3] = [Duration::from_secs(2), Duration::from_secs(10), Duration::from_secs(30)];
 
 const HEADER: &str = "\
 -- Saved by Copydb. Restoring replaces the tables in this file.
@@ -178,7 +184,10 @@ impl BackupFile {
     fn create(folder: &Path, stem: &str, entry: String, now: DateTime<Local>) -> Result<Self> {
         let path = folder.join(format!("{stem} {}.zip", now.format(TIME_FORMAT)));
         ensure!(!path.exists(), "{} already exists", path.display());
-        let partial = path.with_extension("zip.partial");
+        let partial = match staging_folder(folder)? {
+            Some(staging) => staging.join(format!("copydb-{}.zip.partial", uuid::Uuid::new_v4())),
+            None => path.with_extension("zip.partial"),
+        };
 
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -208,9 +217,15 @@ impl BackupFile {
         // If the writer has stopped, waiting for it below tells why.
         self.sender.send(Message::Finish).await.ok();
         self.writer.await??;
-        fs::rename(&self.partial, &self.path)
-            .with_context(|| format!("cannot create {}", self.path.display()))?;
-        Ok(self.path)
+        tokio::task::spawn_blocking(move || {
+            let moved = retry_timeouts(&MOVE_RETRIES, || fs::rename(&self.partial, &self.path));
+            if moved.is_err() {
+                fs::remove_file(&self.partial).ok();
+            }
+            moved.with_context(|| format!("cannot create {}", self.path.display()))?;
+            Ok(self.path)
+        })
+        .await?
     }
 
     /// Removes the incomplete file. Fails with the reason writing stopped, if
@@ -219,6 +234,41 @@ impl BackupFile {
         drop(self.sender);
         self.writer.await?
     }
+}
+
+/// Where to write a file meant for `folder`, if not in `folder` itself. Always
+/// on the same volume, so that moving the file is a single step.
+#[cfg(target_os = "macos")]
+fn staging_folder(folder: &Path) -> Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let staging = std::env::temp_dir();
+    let same_volume = match (fs::metadata(&staging), fs::metadata(folder)) {
+        (Ok(staging), Ok(folder)) => staging.dev() == folder.dev(),
+        _ => false,
+    };
+    if !same_volume {
+        return Ok(None);
+    }
+    // Otherwise this would only come out once everything has been read.
+    rustix::fs::access(folder, rustix::fs::Access::WRITE_OK)
+        .with_context(|| format!("cannot write to {}", folder.display()))?;
+    Ok(Some(staging))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn staging_folder(_: &Path) -> Result<Option<PathBuf>> {
+    Ok(None)
+}
+
+fn retry_timeouts(waits: &[Duration], mut attempt: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    for wait in waits {
+        match attempt() {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => thread::sleep(*wait),
+            result => return result,
+        }
+    }
+    attempt()
 }
 
 /// Returns whether the content was complete.
@@ -306,6 +356,59 @@ mod tests {
         assert_eq!(file_stem("Shop: prod/dev"), "Shop- prod-dev");
         assert_eq!(file_stem("../"), "-");
         assert_eq!(file_stem(" . "), "backup");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn only_complete_files_reach_the_folder() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = std::env::temp_dir().join(format!("copydb-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&folder).unwrap();
+        let names = || -> Vec<_> { fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect() };
+        let create = || BackupFile::create(&folder, "Shop", "shop.sql".into(), Local::now());
+
+        let file = create().unwrap();
+        let partial = file.partial.clone();
+        file.write("SELECT 1;").await.unwrap();
+        assert!(partial.exists() && names().is_empty());
+        let path = file.finish().await.unwrap();
+        assert!(!partial.exists());
+        assert_eq!(names(), [path.file_name().unwrap()]);
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        fs::remove_file(path).unwrap();
+
+        let file = create().unwrap();
+        let partial = file.partial.clone();
+        file.abandon().await.unwrap();
+        assert!(!partial.exists() && names().is_empty());
+
+        // The folder goes away before the file is complete.
+        let file = create().unwrap();
+        let partial = file.partial.clone();
+        fs::remove_dir(&folder).unwrap();
+        assert!(file.finish().await.is_err());
+        assert!(!partial.exists());
+
+        fs::create_dir(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        assert!(create().is_err());
+        fs::remove_dir(&folder).unwrap();
+    }
+
+    #[test]
+    fn retries_only_timeouts() {
+        let run = |failures: usize, kind: io::ErrorKind| {
+            let mut attempts = 0;
+            let result = retry_timeouts(&[Duration::ZERO; 3], || {
+                attempts += 1;
+                if attempts <= failures { Err(kind.into()) } else { Ok(()) }
+            });
+            (result.is_ok(), attempts)
+        };
+        assert_eq!(run(2, io::ErrorKind::TimedOut), (true, 3));
+        assert_eq!(run(9, io::ErrorKind::TimedOut), (false, 4));
+        assert_eq!(run(9, io::ErrorKind::PermissionDenied), (false, 1));
     }
 
     #[test]

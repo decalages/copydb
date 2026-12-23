@@ -1262,6 +1262,7 @@ dependencies = [
  "mysql_async",
  "plist",
  "roxmltree",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",
