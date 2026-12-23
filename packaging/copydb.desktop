@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Copydb
+Comment=Copy MySQL tables to another database or a zipped backup file
+Exec=copydb
+Icon=copydb
+Terminal=false
+Categories=Development;Database;

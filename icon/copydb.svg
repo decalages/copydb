@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Tables going from one database to another. The tile follows the macOS grid: 824 px, 100 px margin. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b3a67"/>
+      <stop offset="1" stop-color="#0f1530"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <!-- Source: three stacked discs -->
+  <g fill="#8ab4ff">
+    <ellipse cx="320" cy="238" rx="130" ry="44"/>
+    <path d="M190 278 A130 44 0 0 0 450 278 V336 A130 44 0 0 1 190 336 Z"/>
+    <path d="M190 376 A130 44 0 0 0 450 376 V434 A130 44 0 0 1 190 434 Z"/>
+  </g>
+  <!-- Destination -->
+  <g fill="#eaf1ff">
+    <ellipse cx="704" cy="590" rx="130" ry="44"/>
+    <path d="M574 630 A130 44 0 0 0 834 630 V688 A130 44 0 0 1 574 688 Z"/>
+    <path d="M574 728 A130 44 0 0 0 834 728 V786 A130 44 0 0 1 574 786 Z"/>
+  </g>
+  <!-- Arrow turning down into the destination -->
+  <path d="M528 290 H624 Q704 290 704 370 V440 M614 366 L704 456 L794 366" fill="none" stroke="#ffb73d" stroke-width="56" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

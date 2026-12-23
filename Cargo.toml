@@ -1,0 +1,39 @@
+[package]
+name = "copydb"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/decalages/copydb"
+description = "Copies MySQL tables to another database or a zipped backup file"
+default-run = "copydb"
+
+[dependencies]
+anyhow = "1.0.105"
+chrono = { version = "0.4.46", features = ["serde"] }
+dirs = "7.0.0"
+futures-util = "0.3.34"
+gpui-kit = "1"
+mysql_async = { version = "0.37", default-features = false, features = ["default-rustls-ring"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "process", "net", "time", "sync", "io-util", "signal"] }
+tokio-util = "0.7.20"
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
+# Program icon on Windows
+[build-dependencies]
+embed-resource = "3"
+
+[features]
+# Lets tests drive the real UI; see README.
+driver = ["gpui-kit/driver"]

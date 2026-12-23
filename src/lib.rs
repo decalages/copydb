@@ -1,0 +1,14 @@
+//! Copies MySQL tables from one database to another.
+//!
+//! Everything except [`ui`] is independent of the interface, so the command
+//! line and the app run exactly the same code.
+
+pub mod backup;
+pub mod config;
+pub mod copy;
+pub mod db;
+pub mod schedule;
+pub mod service;
+pub mod sql;
+pub mod tunnel;
+pub mod ui;

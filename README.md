@@ -1,0 +1,101 @@
+# Copydb
+
+A desktop app that copies MySQL tables from one database to another, for example from production to a development machine. It can also save them to a zipped backup file. Copies run by hand or on a schedule, and either side can be reached through an SSH tunnel.
+
+Built with Rust, [GPUI Kit](https://github.com/longbridge/gpui-kit) and [mysql_async](https://github.com/blackbeam/mysql_async).
+
+**[Download the latest version](https://github.com/decalages/copydb/releases/latest)** for macOS, Windows or Linux.
+
+![A job that copies the tables of a production database to a development one](https://raw.githubusercontent.com/decalages/copydb/main/docs/images/job.png)
+
+## Installation
+
+- macOS (Apple Silicon and Intel): open the `.dmg` and drag Copydb onto Applications.
+- Windows: extract the `.zip`, then open `copydb-gui.exe`. `copydb.exe` is the same program for terminals and scripts.
+- Linux (x86-64): extract the `.tar.gz`, then run `./copydb`. For an entry in the applications menu, copy `copydb` to a folder of your `PATH`, `copydb.desktop` to `~/.local/share/applications` and `copydb.png` to `~/.local/share/icons`.
+
+The programs are not signed by a registered developer, so the system may block the first launch:
+
+- macOS: System Settings → Privacy & Security → “Open Anyway”, or `xattr -dr com.apple.quarantine /Applications/Copydb.app`.
+- Windows: “More info” → “Run anyway”.
+
+It has been used with MySQL on macOS. The Windows and Linux versions, MariaDB and TLS connections are untested.
+
+## First steps
+
+1. Add a connection for the source and one for the destination.
+2. On the destination, turn on **Allow jobs to replace tables in this database**.
+3. Create a job: choose the tables and, if you like, a schedule.
+
+## What a copy does
+
+- Every selected table is loaded under a temporary name first. The existing tables are replaced only after all of them have arrived, so a copy that fails or is cancelled leaves the destination as it was. This needs room for both versions on the destination.
+- All tables are read from one consistent snapshot of the source, in a read-only session.
+- Structure, indexes, foreign keys, checks and triggers are copied along with the rows. Triggers are created without their original `DEFINER`.
+- Tables that are not part of the job stay untouched, including foreign keys that point to replaced tables.
+- **Structure only** leaves the table empty on the destination, which suits logs and sessions.
+
+Views, procedures and events are not copied.
+
+A connection cannot be a destination until that is allowed on the connection itself. A copy also stops if the source and destination turn out to be the same database.
+
+## Backup files
+
+Choose **Zipped backup file** under **Copy to** to save the tables instead of copying them into a database. Every run adds a file such as `Refresh shop 2026-12-23 07-00-00.zip` to the folder, holding one SQL file. Set **Backups to keep** to remove the job's oldest files after a successful run; leave it empty to keep them all.
+
+To restore one, which replaces the tables it contains:
+
+```bash
+unzip -p "Refresh shop 2026-12-23 07-00-00.zip" | mysql my_database
+```
+
+The files are not encrypted. On macOS and Linux only your user account can read them.
+
+## Schedules
+
+Scheduled jobs run while the app is open. On macOS that includes when its window is closed; on Windows and Linux, closing the window quits. A run that was missed, because the computer slept or the app was not open, happens once as soon as possible.
+
+To run a job without the app, for example from cron or launchd:
+
+```bash
+copydb run "Job name"
+```
+
+On macOS the program is `/Applications/Copydb.app/Contents/MacOS/copydb`.
+
+## SSH
+
+Tunnels use the system's `ssh`, so aliases, jump hosts and keys from `~/.ssh/config` and the SSH agent work as usual. Password logins are not supported. Connect to a new server once from a terminal to accept its host key.
+
+The MySQL host and port are the ones seen from the SSH server, often `127.0.0.1` and `3306`.
+
+## Where things are kept
+
+Connections, jobs and history are in `~/Library/Application Support/copydb` on macOS, `~/.config/copydb` on Linux and `%APPDATA%\copydb` on Windows. Passwords are in the system keychain. `COPYDB_CONFIG_DIR` changes the folder.
+
+## MySQL permissions
+
+- Source: `SELECT`, plus `TRIGGER` to copy triggers.
+- Destination: `SELECT`, `INSERT`, `CREATE`, `ALTER`, `DROP`, `INDEX`, `REFERENCES` and `TRIGGER`.
+
+## Development
+
+`src/copy.rs` holds the copy itself, `src/backup.rs` the backup files and `src/ui` the interface.
+
+```bash
+cargo run
+cargo test
+scripts/bundle-macos.sh   # builds target/Copydb.app
+```
+
+Pushing a `v*` tag builds the programs for every system and publishes them as a release.
+
+The integration tests need `mysqld` and use throwaway servers:
+
+```bash
+scripts/test-servers.sh start /tmp/copydb-servers
+source /tmp/copydb-servers/env && cargo test -- --include-ignored
+scripts/test-servers.sh stop /tmp/copydb-servers
+```
+
+To script the real interface, build with `--features driver`; see [Driving an app](https://gpui-kit.com/docs/driver).

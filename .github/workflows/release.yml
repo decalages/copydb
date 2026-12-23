@@ -1,0 +1,127 @@
+# Builds the binaries for macOS, Windows and Linux.
+# A `v*` tag publishes them in a GitHub release; a `build/**` branch or a manual run only builds them.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+    branches: ["build/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-universal
+            os: macos-15
+            targets: aarch64-apple-darwin x86_64-apple-darwin
+          - platform: windows-x86_64
+            os: windows-2022
+            targets: x86_64-pc-windows-msvc
+            # No Visual C++ runtime to install
+            rustflags: -C target-feature=+crt-static
+          # The oldest Ubuntu available, so that the binaries run on more distributions
+          - platform: linux-x86_64
+            os: ubuntu-22.04
+            targets: x86_64-unknown-linux-gnu
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that the tag matches the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add ${{ matrix.targets }}
+
+      - name: Install the Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig-dev libfreetype-dev libxcb1-dev libx11-xcb-dev \
+            libdbus-1-dev
+
+      - name: Build and pack
+        run: packaging/package.sh ${{ matrix.platform }} ${{ matrix.targets }}
+
+      - name: Try the packed program
+        run: |
+          cd dist/copydb-*-${{ matrix.platform }}
+          case $RUNNER_OS in
+            macOS) lipo -info Copydb.app/Contents/MacOS/copydb; program=Copydb.app/Contents/MacOS/copydb ;;
+            Linux) ! ldd copydb | grep "not found"; program=./copydb ;;
+            *) program=./copydb.exe ;;
+          esac
+          "$program" --version
+          COPYDB_CONFIG_DIR=$(mktemp -d) "$program" list
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.platform }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  # Separate from the builds, to run at the same time
+  test:
+    name: test ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022, ubuntu-22.04]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --no-self-update && rustup default stable
+        shell: bash
+      # The interface is part of the program, so its libraries are needed here too
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig-dev libfreetype-dev libxcb1-dev libx11-xcb-dev libdbus-1-dev
+      - run: cargo test --locked
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum copydb-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Copydb ${GITHUB_REF_NAME#v}" --generate-notes \
+            copydb-* SHA256SUMS.txt
