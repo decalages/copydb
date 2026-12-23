@@ -182,8 +182,8 @@ fn check_connections(source: &Connection, destination: &Connection) -> Result<()
         destination.name
     );
     ensure!(
-        source.id != destination.id,
-        "the source and the destination are the same connection"
+        (source.id, &source.database) != (destination.id, &destination.database),
+        "the source and the destination are the same database"
     );
     Ok(())
 }

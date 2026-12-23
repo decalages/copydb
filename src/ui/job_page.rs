@@ -94,17 +94,20 @@ fn details(job: &Job, model: &Model, cx: &App) -> impl IntoElement {
             .child(div().w(px(90.)).flex_none().text_color(cx.theme().muted_foreground).child(label))
             .child(div().flex_1().min_w_0().child(value))
     };
-    let connection = |config: &Config, id| match config.connection(id) {
+    let connection = |config: &Config, id, database: &Option<String>| match config.connection(id) {
         Some(connection) => v_flex()
             .child(connection.name.clone())
-            .child(
-                div().text_sm().text_color(cx.theme().muted_foreground).child(connection.address()),
-            )
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(
+                match connection.with_database(database.as_deref()) {
+                    Ok(connection) => connection.address(),
+                    Err(_) => format!("{}, no database chosen", connection.address()),
+                },
+            ))
             .into_any_element(),
         None => "Deleted connection".into_any_element(),
     };
     let destination = match &job.destination {
-        Destination::Connection(id) => connection(model.config(), *id),
+        Destination::Connection(id) => connection(model.config(), *id, &job.destination_database),
         Destination::Folder(folder) => v_flex()
             .child("Zipped backup file")
             .child(div().text_sm().text_color(cx.theme().muted_foreground).child(match folder.keep {
@@ -119,7 +122,7 @@ fn details(job: &Job, model: &Model, cx: &App) -> impl IntoElement {
     };
     v_flex()
         .gap_3()
-        .child(row("From", connection(model.config(), job.source)))
+        .child(row("From", connection(model.config(), job.source, &job.source_database)))
         .child(row("To", destination))
         .child(row("Copies", describe_tables(job).into_any_element()))
         .child(row("Schedule", schedule.into_any_element()))

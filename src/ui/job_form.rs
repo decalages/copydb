@@ -12,7 +12,8 @@ use gpui_kit::{
         form::{Field, Form},
         h_flex,
         input::{Input, InputState},
-        select::{Select, SelectEvent},
+        searchable_list::SearchableVec,
+        select::{Select, SelectEvent, SelectState},
         spinner::Spinner,
         switch::Switch,
         v_flex,
@@ -29,9 +30,9 @@ use super::{
 };
 use crate::{
     backup::file_stem,
-    config::{BackupFolder, Destination, Job, TableMode, load_password},
+    config::{BackupFolder, Connection, Destination, Job, TableMode, load_password},
     copy::describe,
-    db::{self, TableInfo},
+    db::{self, Found, ServerCheck, TableInfo},
     schedule::{Schedule, day_name},
     service,
 };
@@ -62,8 +63,66 @@ enum Target {
     Backup,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Source,
+    Destination,
+}
+
+type DatabaseSelect = SelectState<SearchableVec<Choice<String>>>;
+
+/// The choice of a database, for connections that leave it to the job.
+struct DatabaseChoice {
+    select: Entity<DatabaseSelect>,
+    list: DatabaseList,
+    loading: Option<Task<()>>,
+}
+
+enum DatabaseList {
+    /// No connection is chosen, or it names its database.
+    NotNeeded,
+    Loading,
+    Failed(String),
+    Ready,
+}
+
+impl DatabaseChoice {
+    fn new(window: &mut Window, cx: &mut App) -> Self {
+        let select = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(Vec::<Choice<String>>::new()), None, window, cx).searchable(true)
+        });
+        Self { select, list: DatabaseList::NotNeeded, loading: None }
+    }
+
+    fn fill(&self, names: Vec<String>, selected: Option<String>, window: &mut Window, cx: &mut App) {
+        let items: Vec<_> =
+            names.into_iter().map(|name| Choice { title: name.clone().into(), value: name }).collect();
+        self.select.update(cx, |select, cx| {
+            select.set_items(SearchableVec::new(items), window, cx);
+            match selected {
+                Some(selected) => select.set_selected_value(&selected, window, cx),
+                None => select.set_selected_index(None, window, cx),
+            }
+        });
+    }
+
+    fn selected(&self, cx: &App) -> Option<String> {
+        self.select.read(cx).selected_value().cloned()
+    }
+}
+
+/// Connects in the background, with the saved password.
+fn check(connection: Connection) -> impl Future<Output = Result<ServerCheck>> {
+    let check = service::runtime().spawn(async move {
+        let password = tokio::task::spawn_blocking(move || load_password(connection.id)).await??;
+        db::check(&connection, password.as_deref()).await
+    });
+    async { check.await.map_err(anyhow::Error::from).flatten() }
+}
+
 enum SourceTables {
     NoSource,
+    NoDatabase,
     Loading,
     Failed(String),
     Ready(Vec<TableInfo>),
@@ -76,7 +135,9 @@ pub struct JobForm {
     id: Uuid,
     name: Entity<InputState>,
     source: Entity<Choices<Uuid>>,
+    source_database: DatabaseChoice,
     destination: Entity<Choices<Target>>,
+    destination_database: DatabaseChoice,
     backup_folder: Entity<InputState>,
     keep: Entity<InputState>,
     repeat: Entity<Choices<Repeat>>,
@@ -166,9 +227,19 @@ impl JobForm {
         );
         let repeat = choices(repeats, Some(&repeat), window, cx);
         let filter = text_input("", "Filter tables", window, cx);
+        let source_database = DatabaseChoice::new(window, cx);
+        let destination_database = DatabaseChoice::new(window, cx);
         let subscriptions = vec![
-            cx.subscribe(&source, |this, _, _: &SelectEvent<Vec<Choice<Uuid>>>, cx| this.load_tables(cx)),
-            cx.observe(&destination, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&source, window, |this, _, _: &SelectEvent<Vec<Choice<Uuid>>>, window, cx| {
+                this.load_databases(Side::Source, window, cx);
+            }),
+            cx.subscribe_in(&destination, window, |this, _, _: &SelectEvent<Vec<Choice<Target>>>, window, cx| {
+                this.load_databases(Side::Destination, window, cx);
+            }),
+            cx.subscribe(
+                &source_database.select,
+                |this, _, _: &SelectEvent<SearchableVec<Choice<String>>>, cx| this.load_tables(cx),
+            ),
             cx.observe(&repeat, |_, _, cx| cx.notify()),
             cx.observe(&filter, |_, _, cx| cx.notify()),
         ];
@@ -178,7 +249,9 @@ impl JobForm {
             id: existing.as_ref().map_or_else(Uuid::new_v4, |job| job.id),
             name: text_input(name, "Refresh dev from production", window, cx),
             source,
+            source_database,
             destination,
+            destination_database,
             backup_folder: text_input(folder, "Choose a folder", window, cx),
             keep: text_input(keep.map(|n| n.to_string()).unwrap_or_default(), "All", window, cx),
             repeat,
@@ -194,28 +267,128 @@ impl JobForm {
             loading: None,
             _subscriptions: subscriptions,
         };
-        this.load_tables(cx);
+        this.load_databases(Side::Source, window, cx);
+        this.load_databases(Side::Destination, window, cx);
         this
     }
 
+    fn connection(&self, side: Side, cx: &App) -> Option<Connection> {
+        let id = match side {
+            Side::Source => self.source.read(cx).selected_value().copied(),
+            Side::Destination => match self.destination.read(cx).selected_value() {
+                Some(Target::Connection(id)) => Some(*id),
+                _ => None,
+            },
+        };
+        self.model.read(cx).config().connection(id?).cloned()
+    }
+
+    fn database_choice(&self, side: Side) -> &DatabaseChoice {
+        match side {
+            Side::Source => &self.source_database,
+            Side::Destination => &self.destination_database,
+        }
+    }
+
+    fn database_choice_mut(&mut self, side: Side) -> &mut DatabaseChoice {
+        match side {
+            Side::Source => &mut self.source_database,
+            Side::Destination => &mut self.destination_database,
+        }
+    }
+
+    /// Follows a change of connection.
+    fn load_databases(&mut self, side: Side, window: &mut Window, cx: &mut Context<Self>) {
+        let connection = self.connection(side, cx).filter(|connection| connection.database.is_empty());
+        // Offered at once, so that a saved job can be edited while its server
+        // cannot be reached.
+        let saved = connection.as_ref().zip(self.existing.as_ref()).and_then(|(connection, job)| match side {
+            Side::Source if job.source == connection.id => job.source_database.clone(),
+            Side::Destination if job.destination.connection() == Some(connection.id) => {
+                job.destination_database.clone()
+            }
+            _ => None,
+        });
+        let choice = self.database_choice_mut(side);
+        choice.fill(saved.iter().cloned().collect(), saved, window, cx);
+        // Replacing the task drops the answer for a previous connection.
+        (choice.list, choice.loading) = match connection {
+            None => (DatabaseList::NotNeeded, None),
+            Some(connection) => {
+                let check = check(connection);
+                let task = cx.spawn_in(window, async move |this, cx| {
+                    let result = check.await;
+                    this.update_in(cx, |this, window, cx| this.show_databases(side, result, window, cx)).ok();
+                });
+                (DatabaseList::Loading, Some(task))
+            }
+        };
+        if side == Side::Source {
+            self.load_tables(cx);
+        }
+        cx.notify();
+    }
+
+    fn show_databases(
+        &mut self,
+        side: Side,
+        result: Result<ServerCheck>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let choice = self.database_choice_mut(side);
+        let before = choice.selected(cx);
+        match result {
+            Ok(ServerCheck { found: Found::Databases(names), .. }) => {
+                let selected = match (&before, &names[..]) {
+                    (None, [only]) => Some(only.clone()),
+                    _ => before.clone(),
+                };
+                choice.list = DatabaseList::Ready;
+                choice.fill(names, selected, window, cx);
+            }
+            Ok(_) => {}
+            Err(error) => choice.list = DatabaseList::Failed(describe(&error)),
+        }
+        if side == Side::Source && choice.selected(cx) != before {
+            self.load_tables(cx);
+        }
+        cx.notify();
+    }
+
+    /// The job's own choice, which only exists for connections without a database.
+    fn read_database(&self, side: Side, cx: &App) -> Result<Option<String>> {
+        let needed = self.connection(side, cx).is_some_and(|connection| connection.database.is_empty());
+        if !needed {
+            return Ok(None);
+        }
+        let missing = match side {
+            Side::Source => "Choose the database to copy from.",
+            Side::Destination => "Choose the database to copy to.",
+        };
+        self.database_choice(side).selected(cx).context(missing).map(Some)
+    }
+
     fn load_tables(&mut self, cx: &mut Context<Self>) {
-        let source = self.source.read(cx).selected_value().copied();
-        let connection = source.and_then(|id| self.model.read(cx).config().connection(id).cloned());
-        let Some(connection) = connection else {
+        self.loading = None;
+        let Some(connection) = self.connection(Side::Source, cx) else {
             self.source_tables = SourceTables::NoSource;
             return cx.notify();
         };
-        let check = service::runtime().spawn(async move {
-            let password = tokio::task::spawn_blocking(move || load_password(connection.id)).await??;
-            db::check(&connection, password.as_deref()).await
-        });
+        let chosen = self.source_database.selected(cx);
+        let Ok(connection) = connection.with_database(chosen.as_deref()) else {
+            self.source_tables = SourceTables::NoDatabase;
+            return cx.notify();
+        };
+        let check = check(connection);
         self.source_tables = SourceTables::Loading;
         // Replacing the task drops the answer for a previously chosen source.
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let result = check.await.map_err(anyhow::Error::from).flatten();
+            let result = check.await;
             this.update(cx, |this, cx| {
                 this.source_tables = match result {
-                    Ok(check) => SourceTables::Ready(check.tables),
+                    Ok(ServerCheck { found: Found::Tables(tables), .. }) => SourceTables::Ready(tables),
+                    Ok(_) => SourceTables::NoDatabase,
                     Err(error) => SourceTables::Failed(describe(&error)),
                 };
                 cx.notify();
@@ -329,7 +502,12 @@ impl JobForm {
         }
         let source = self.source.read(cx).selected_value().copied().context("Choose a source.")?;
         let destination = self.read_destination(cx)?;
-        ensure!(destination.connection() != Some(source), "The source and the destination must be different.");
+        let source_database = self.read_database(Side::Source, cx)?;
+        let destination_database = self.read_database(Side::Destination, cx)?;
+        ensure!(
+            destination.connection() != Some(source) || source_database != destination_database,
+            "The source and the destination must be different."
+        );
         let schedule = self.read_schedule(cx)?;
 
         let mut tables = self.tables.clone();
@@ -351,7 +529,9 @@ impl JobForm {
             id: self.id,
             name,
             source,
+            source_database,
             destination,
+            destination_database,
             tables,
             include_new_tables: self.include_new_tables,
             schedule,
@@ -421,6 +601,35 @@ impl JobForm {
             .collect()
     }
 
+    /// Shown under the connection, when it does not name a database.
+    fn render_database(&self, side: Side, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let choice = self.database_choice(side);
+        let (label, retry) = match side {
+            Side::Source => ("Database to copy from", "retry-source-databases"),
+            Side::Destination => ("Database to copy to", "retry-destination-databases"),
+        };
+        let (hint, problem) = match &choice.list {
+            DatabaseList::NotNeeded => return None,
+            DatabaseList::Loading => ("Loading databases", None),
+            DatabaseList::Failed(reason) => ("No databases", Some(reason.clone())),
+            DatabaseList::Ready => ("Choose a database", None),
+        };
+        let select = Select::new(&choice.select)
+            .accessibility_label(label)
+            .placeholder(hint)
+            .search_placeholder("Search databases");
+        let problem = problem.map(|reason| {
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(div().flex_1().min_w_0().text_sm().text_color(cx.theme().danger).child(reason))
+                .child(Button::new(retry).label("Try again").small().on_click(
+                    cx.listener(move |this, _, window, cx| this.load_databases(side, window, cx)),
+                ))
+        });
+        Some(v_flex().w_full().gap_2().child(select).children(problem))
+    }
+
     fn render_tables(&self, cx: &mut Context<Self>) -> AnyElement {
         let message = |content: AnyElement| {
             v_flex().size_full().items_center().justify_center().gap_3().p_4()
@@ -428,6 +637,7 @@ impl JobForm {
         };
         match &self.source_tables {
             SourceTables::NoSource => message("Choose a source to see its tables.".into_any_element()),
+            SourceTables::NoDatabase => message("Choose a database to see its tables.".into_any_element()),
             SourceTables::Loading => {
                 message(h_flex().gap_2().child(Spinner::new()).child("Loading tables").into_any_element())
             }
@@ -479,20 +689,32 @@ impl Render for JobForm {
                 this.child("at").child(div().w(px(80.)).child(Input::new(&self.time).aria_label("Time")))
             });
 
+        let connection_and_database = |connection: AnyElement, database: Option<AnyElement>| {
+            v_flex().w_full().gap_2().child(connection).children(database)
+        };
+        let source_database = self.render_database(Side::Source, cx).map(IntoElement::into_any_element);
+        let destination_database = self.render_database(Side::Destination, cx).map(IntoElement::into_any_element);
+
         let fields = Form::new()
             .columns(2)
             .child(Field::new().label("Name").col_span(2).child(Input::new(&self.name).aria_label("Name")))
-            .child(Field::new().label("Copy from").child(
-                Select::new(&self.source).accessibility_label("Copy from").placeholder("Choose a connection"),
-            ))
+            .child(Field::new().label("Copy from").child(connection_and_database(
+                Select::new(&self.source)
+                    .accessibility_label("Copy from")
+                    .placeholder("Choose a connection")
+                    .into_any_element(),
+                source_database,
+            )))
             .child(
                 Field::new()
                     .label("Copy to")
-                    .child(
+                    .child(connection_and_database(
                         Select::new(&self.destination)
                             .accessibility_label("Copy to")
-                            .placeholder("Choose a connection or a file"),
-                    )
+                            .placeholder("Choose a connection or a file")
+                            .into_any_element(),
+                        destination_database,
+                    ))
                     .when(only_backups && !to_backup, |field| {
                         field.description("No connection allows its tables to be replaced yet")
                     }),

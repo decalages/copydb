@@ -152,6 +152,9 @@ impl RootView {
             }
         };
         let Some(destination) = destination else { return };
+        // Without a database the run itself explains what is missing.
+        let destination =
+            destination.with_database(job.destination_database.as_deref()).unwrap_or_else(|_| destination.clone());
         let description = format!(
             "This copies {} and replaces them in {} ({}). Changes made there are lost.",
             describe_tables(job),

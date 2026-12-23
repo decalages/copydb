@@ -24,7 +24,8 @@ use super::{
 use crate::{
     config::{Connection, SshTunnel, Tls, load_password, save_password},
     copy::describe,
-    db, service,
+    db::{self, Found},
+    service,
 };
 
 pub enum FormEvent {
@@ -52,6 +53,7 @@ pub struct ConnectionForm {
     writable: bool,
     status: Status,
     work: Option<Task<()>>,
+    _database_changes: Subscription,
 }
 
 enum Status {
@@ -91,7 +93,10 @@ impl ConnectionForm {
             ("On, without checking the certificate", Tls::Unverified),
             ("On, checking the certificate", Tls::Verified),
         ];
+        let database = text_input(connection.database, "All databases", window, cx);
         Self {
+            // The switch below names what it applies to.
+            _database_changes: cx.observe(&database, |_, _, cx| cx.notify()),
             model,
             id: connection.id,
             is_new,
@@ -100,7 +105,7 @@ impl ConnectionForm {
             port: text_input(connection.port.to_string(), "3306", window, cx),
             user: text_input(connection.user, "", window, cx),
             password: cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(password_hint)),
-            database: text_input(connection.database, "", window, cx),
+            database,
             tls: choices(tls, Some(&connection.tls), window, cx),
             use_ssh,
             ssh_host: text_input(ssh.host, "bastion.example.com or an ~/.ssh/config alias", window, cx),
@@ -139,7 +144,7 @@ impl ConnectionForm {
             host: required(&self.host, "Host")?,
             port: port(text_of(&self.port, cx), "Port")?,
             user: required(&self.user, "User")?,
-            database: required(&self.database, "Database")?,
+            database: text_of(&self.database, cx),
             tls: self.tls.read(cx).selected_value().copied().unwrap_or_default(),
             ssh,
             writable: self.writable,
@@ -169,11 +174,16 @@ impl ConnectionForm {
             let result = check.await.map_err(anyhow::Error::from).flatten();
             this.update(cx, |this, cx| {
                 this.status = match result {
-                    Ok(check) => Status::Works(format!(
-                        "Connected to MySQL {}. Found {}.",
-                        check.version,
-                        count(check.tables.len(), "table")
-                    )),
+                    Ok(check) => {
+                        let found = match check.found {
+                            Found::Tables(tables) => count(tables.len(), "table"),
+                            Found::Databases(databases) => match &databases[..] {
+                                [] => "no database".into(),
+                                names => format!("{}: {}", count(names.len(), "database"), names.join(", ")),
+                            },
+                        };
+                        Status::Works(format!("Connected to MySQL {}. Found {found}.", check.version))
+                    }
                     Err(error) => Status::Problem(describe(&error)),
                 };
                 cx.notify();
@@ -237,7 +247,7 @@ impl Render for ConnectionForm {
             .child(Field::new().label("Password").child(
                 Input::new(&self.password).aria_label("Password").mask_toggle(),
             ).description("Kept in the system keychain"))
-            .child(field("Database", &self.database))
+            .child(field("Database", &self.database).description("Leave empty to choose one in each job"))
             .child(Field::new().label("Encryption (TLS)").child(
                 Select::new(&self.tls).accessibility_label("Encryption (TLS)"),
             ));
@@ -264,11 +274,16 @@ impl Render for ConnectionForm {
                 )
             });
 
+        let all_databases = text_of(&self.database, cx).is_empty();
         let access = v_flex()
             .gap_1()
             .child(
                 Switch::new("writable")
-                    .label("Allow jobs to replace tables in this database")
+                    .label(if all_databases {
+                        "Allow jobs to replace tables in all databases of this connection"
+                    } else {
+                        "Allow jobs to replace tables in this database"
+                    })
                     .checked(self.writable)
                     .on_change(cx.listener(|this, value, _, cx| {
                         this.writable = *value;
@@ -279,7 +294,7 @@ impl Render for ConnectionForm {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Turn this on for development databases only. When it is off, the database can only be read from."),
+                    .child("Turn this on for development databases only. When it is off, jobs can only read from here."),
             );
 
         let status = match &self.status {

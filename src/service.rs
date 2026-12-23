@@ -54,12 +54,15 @@ pub async fn run_job(
 }
 
 async fn prepare(config: &Config, job: &Job) -> Result<Request> {
-    let source = config.connection(job.source).context("the source connection no longer exists")?;
+    let source = config
+        .connection(job.source)
+        .context("the source connection no longer exists")?
+        .with_database(job.source_database.as_deref())?;
     let destination = match &job.destination {
         Destination::Connection(id) => {
             let connection =
                 config.connection(*id).context("the destination connection no longer exists")?;
-            Target::Database(endpoint(connection).await?)
+            Target::Database(endpoint(connection.with_database(job.destination_database.as_deref())?).await?)
         }
         Destination::Folder(folder) => Target::Folder(folder.clone()),
     };
@@ -70,9 +73,9 @@ async fn prepare(config: &Config, job: &Job) -> Result<Request> {
     })
 }
 
-async fn endpoint(connection: &Connection) -> Result<Endpoint> {
+async fn endpoint(connection: Connection) -> Result<Endpoint> {
     let id = connection.id;
     // The keychain may wait for the user to allow access.
     let password = tokio::task::spawn_blocking(move || load_password(id)).await??;
-    Ok(Endpoint { connection: connection.clone(), password })
+    Ok(Endpoint { connection, password })
 }

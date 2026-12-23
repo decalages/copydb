@@ -23,8 +23,8 @@ It has been used with MySQL on macOS. The Windows and Linux versions, MariaDB an
 
 ## First steps
 
-1. Add a connection for the source and one for the destination.
-2. On the destination, turn on **Allow jobs to replace tables in this database**.
+1. Add a connection for the source and one for the destination. Leave **Database** empty to choose among all databases of the server in each job.
+2. On the destination, turn on **Allow jobs to replace tables**. Without a database, it applies to all of them.
 3. Create a job: choose the tables and, if you like, a schedule.
 
 ## What a copy does

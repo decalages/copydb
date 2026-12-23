@@ -283,18 +283,7 @@ impl Model {
 
     /// Adds the connection, or replaces the one with the same id.
     pub fn save_connection(&mut self, connection: Connection, cx: &mut Context<Self>) -> Result<()> {
-        self.change(cx, |config| {
-            if !connection.writable
-                && let Some(job) = config.jobs.iter().find(|job| job.destination.connection() == Some(connection.id))
-            {
-                anyhow::bail!("The job “{}” copies into this connection.", job.name);
-            }
-            match config.connections.iter_mut().find(|existing| existing.id == connection.id) {
-                Some(existing) => *existing = connection,
-                None => config.connections.push(connection),
-            }
-            Ok(())
-        })
+        self.change(cx, |config| config.save_connection(connection))
     }
 
     pub fn import(

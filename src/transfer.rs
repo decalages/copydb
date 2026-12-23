@@ -238,9 +238,6 @@ impl Fields {
         if self.user.trim().is_empty() {
             notes.push("Enter its user after importing".into());
         }
-        if self.database.trim().is_empty() {
-            notes.push("Enter its database after importing".into());
-        }
         if self.password_missing {
             notes.push("Enter its password after importing".into());
         }
@@ -729,7 +726,7 @@ mod tests {
         let [a, b] = &contents.connections[..] else { panic!("{contents:?}") };
         assert_eq!((a.connection.name.as_str(), b.connection.name.as_str()), ("Shop (A)", "Shop (B)"));
         assert_eq!((&a.connection.ssh, a.connection.tls), (&None, Tls::Unverified));
-        assert_eq!(b.notes, ["Enter its database after importing"]);
+        assert_eq!((b.connection.address().as_str(), b.notes.len()), ("u@b:3306", 0));
     }
 
     #[test]
@@ -820,7 +817,9 @@ mod tests {
             id: Uuid::new_v4(),
             name: name.into(),
             source: source.id,
+            source_database: None,
             destination,
+            destination_database: None,
             tables: BTreeMap::from([("logs".into(), TableMode::StructureOnly)]),
             include_new_tables: true,
             schedule: Schedule::Every { minutes: 60 },

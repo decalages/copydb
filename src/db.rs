@@ -1,6 +1,6 @@
 //! Opening a database, through an SSH tunnel when configured.
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result, anyhow, ensure};
 use mysql_async::{Conn, Opts, OptsBuilder, SslOpts, prelude::*};
 
 use crate::{
@@ -19,9 +19,14 @@ pub struct Database {
 
 impl Database {
     pub async fn open(connection: &Connection, password: Option<&str>) -> Result<Self> {
+        ensure!(!connection.database.is_empty(), "no database is chosen for “{}”", connection.name);
+        Self::open_server(connection, password).await
+    }
+
+    /// Like `open`, but the connection does not need to name a database.
+    async fn open_server(connection: &Connection, password: Option<&str>) -> Result<Self> {
         // Possible after an import, as other clients do not need one.
-        anyhow::ensure!(!connection.user.is_empty(), "the connection “{}” has no user yet", connection.name);
-        anyhow::ensure!(!connection.database.is_empty(), "the connection “{}” has no database yet", connection.name);
+        ensure!(!connection.user.is_empty(), "the connection “{}” has no user yet", connection.name);
         let tunnel = match &connection.ssh {
             Some(ssh) => Some(Tunnel::open(ssh, &connection.host, connection.port).await?),
             None => None,
@@ -50,7 +55,7 @@ impl Database {
             .prefer_socket(false)
             .user(Some(&connection.user))
             .pass(password)
-            .db_name(Some(&connection.database))
+            .db_name(Some(&connection.database).filter(|name| !name.is_empty()))
             .ssl_opts(ssl)
             .setup(vec![
                 "SET NAMES utf8mb4".to_string(),
@@ -103,17 +108,38 @@ pub async fn list_tables(conn: &mut Conn) -> Result<Vec<TableInfo>> {
     .context("cannot list the tables")
 }
 
+/// The databases this user can see, without the server's own.
+async fn list_databases(conn: &mut Conn) -> Result<Vec<String>> {
+    conn.query(
+        "SELECT schema_name FROM information_schema.schemata \
+         WHERE LOWER(schema_name) NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys') \
+         ORDER BY schema_name",
+    )
+    .await
+    .context("cannot list the databases")
+}
+
 pub struct ServerCheck {
     pub version: String,
-    pub tables: Vec<TableInfo>,
+    pub found: Found,
+}
+
+pub enum Found {
+    Tables(Vec<TableInfo>),
+    /// When the connection does not name a database.
+    Databases(Vec<String>),
 }
 
 /// Opens the connection as a job would, without changing anything.
 pub async fn check(connection: &Connection, password: Option<&str>) -> Result<ServerCheck> {
-    let database = Database::open(connection, password).await?;
+    let database = Database::open_server(connection, password).await?;
     let mut conn = database.connect_read_only().await?;
     let version = conn.query_first("SELECT VERSION()").await?.unwrap_or_default();
-    let tables = list_tables(&mut conn).await?;
+    let found = if connection.database.is_empty() {
+        Found::Databases(list_databases(&mut conn).await?)
+    } else {
+        Found::Tables(list_tables(&mut conn).await?)
+    };
     conn.disconnect().await.ok();
-    Ok(ServerCheck { version, tables })
+    Ok(ServerCheck { version, found })
 }

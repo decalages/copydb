@@ -7,7 +7,7 @@ use chrono::Local;
 use copydb::{
     config::{BackupFolder, Connection, Destination, Job, Outcome, SshTunnel, TableMode, Tls},
     copy::{self, Endpoint, Event, Request, Summary, Target},
-    db::Database,
+    db::{self, Database, Found},
     schedule::Schedule,
 };
 use mysql_async::{Conn, prelude::*};
@@ -61,7 +61,9 @@ impl Fixture {
             id: Uuid::new_v4(),
             name: name.into(),
             source: source.id,
+            source_database: None,
             destination: Destination::Connection(destination.id),
+            destination_database: None,
             tables: BTreeMap::new(),
             include_new_tables: true,
             schedule: Schedule::Manual,
@@ -313,6 +315,42 @@ async fn refuses_unsafe_requests() {
     *fixture.target() = twin;
     let Outcome::Failed(reason) = fixture.run().await.outcome else { panic!() };
     assert!(reason.contains("same database"), "{reason}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs scripts/test-servers.sh"]
+async fn copies_between_databases_of_one_connection() {
+    let mut fixture = Fixture::new("listed").await;
+    execute(
+        &mut fixture.source,
+        &[
+            "DROP DATABASE IF EXISTS listed_copy",
+            "CREATE DATABASE listed_copy",
+            "CREATE TABLE a (id int)",
+            "INSERT INTO a VALUES (1), (2)",
+        ],
+    )
+    .await;
+    let password = fixture.request.source.password.clone();
+    let server = Connection {
+        database: String::new(),
+        writable: true,
+        ..fixture.request.source.connection.clone()
+    };
+    let Found::Databases(names) = db::check(&server, password.as_deref()).await.unwrap().found else { panic!() };
+    assert!(names.contains(&"listed_prod".into()) && names.contains(&"listed_copy".into()), "{names:?}");
+    assert!(!names.contains(&"mysql".into()) && !names.contains(&"information_schema".into()), "{names:?}");
+    assert!(Database::open(&server, password.as_deref()).await.is_err());
+
+    fixture.request.source.connection = server.with_database(Some("listed_prod")).unwrap();
+    *fixture.target() = server.with_database(Some("listed_prod")).unwrap();
+    let Outcome::Failed(reason) = fixture.run().await.outcome else { panic!() };
+    assert!(reason.contains("same database"), "{reason}");
+
+    *fixture.target() = server.with_database(Some("listed_copy")).unwrap();
+    assert_eq!(fixture.run().await.outcome, Outcome::Succeeded);
+    let mut copy = open(&server.with_database(Some("listed_copy")).unwrap()).await;
+    assert_eq!(checksum(&mut fixture.source, "a").await, checksum(&mut copy, "a").await);
 }
 
 #[tokio::test(flavor = "multi_thread")]

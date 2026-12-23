@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, bail, ensure};
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
@@ -39,7 +39,7 @@ pub struct SshTunnel {
     pub identity_file: Option<String>,
 }
 
-/// One database on one server.
+/// A server, and the database to use there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Connection {
     pub id: Uuid,
@@ -48,6 +48,8 @@ pub struct Connection {
     pub host: String,
     pub port: u16,
     pub user: String,
+    /// When empty, each job chooses one of the server's databases.
+    #[serde(default)]
     pub database: String,
     #[serde(default)]
     pub tls: Tls,
@@ -61,11 +63,30 @@ pub struct Connection {
 
 impl Connection {
     pub fn address(&self) -> String {
-        let base = format!("{}@{}:{}/{}", self.user, self.host, self.port, self.database);
-        match &self.ssh {
-            Some(ssh) => format!("{base} via {}", ssh.host),
-            None => base,
+        let mut address = format!("{}@{}:{}", self.user, self.host, self.port);
+        if !self.database.is_empty() {
+            address += &format!("/{}", self.database);
         }
+        if let Some(ssh) = &self.ssh {
+            address += &format!(" via {}", ssh.host);
+        }
+        address
+    }
+
+    /// This connection with the database a job uses, given the job's own choice.
+    pub fn with_database(&self, chosen: Option<&str>) -> Result<Self> {
+        let database = match chosen {
+            // The job may come from another computer, where this was different.
+            Some(chosen) if !self.database.is_empty() && self.database != chosen => bail!(
+                "the job uses the database “{chosen}”, but the connection “{}” is limited to “{}”",
+                self.name,
+                self.database
+            ),
+            Some(chosen) => chosen,
+            None => &self.database,
+        };
+        ensure!(!database.is_empty(), "choose a database in the job, as the connection “{}” has none", self.name);
+        Ok(Self { database: database.into(), ..self.clone() })
     }
 }
 
@@ -109,7 +130,12 @@ pub struct Job {
     pub id: Uuid,
     pub name: String,
     pub source: Uuid,
+    /// Set when the connection leaves the choice to the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_database: Option<String>,
     pub destination: Destination,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_database: Option<String>,
     #[serde(default)]
     pub tables: BTreeMap<String, TableMode>,
     /// Copy tables that are not listed in `tables`, such as ones created on
@@ -179,6 +205,35 @@ impl Config {
 
     pub fn job(&self, id: Uuid) -> Option<&Job> {
         self.jobs.iter().find(|j| j.id == id)
+    }
+
+    /// Adds the connection, or replaces the one with the same id. Jobs never
+    /// move to another database because a connection stops or starts naming one.
+    pub fn save_connection(&mut self, connection: Connection) -> Result<()> {
+        let id = connection.id;
+        let previous = self.connection(id).map(|c| c.database.clone()).unwrap_or_default();
+        for job in &mut self.jobs {
+            let is_destination = job.destination.connection() == Some(id);
+            ensure!(connection.writable || !is_destination, "The job “{}” copies into this connection.", job.name);
+            let choices =
+                [(job.source == id, &mut job.source_database), (is_destination, &mut job.destination_database)];
+            for (_, chosen) in choices.into_iter().filter(|(uses, _)| *uses) {
+                if connection.database.is_empty() {
+                    if chosen.is_none() && !previous.is_empty() {
+                        *chosen = Some(previous.clone());
+                    }
+                } else if let Some(chosen) = chosen.take()
+                    && chosen != connection.database
+                {
+                    bail!("The job “{}” uses the database “{chosen}” of this connection.", job.name);
+                }
+            }
+        }
+        match self.connections.iter_mut().find(|existing| existing.id == id) {
+            Some(existing) => *existing = connection,
+            None => self.connections.push(connection),
+        }
+        Ok(())
     }
 }
 
@@ -329,6 +384,53 @@ mod tests {
         let folder = Destination::Folder(BackupFolder { path: "/backups".into(), keep: Some(3) });
         let text = serde_json::to_string(&folder).unwrap();
         assert_eq!(serde_json::from_str::<Destination>(&text).unwrap(), folder);
+    }
+
+    #[test]
+    fn jobs_keep_their_database_when_a_connection_changes() {
+        let connection = |database: &str| Connection {
+            id: Uuid::from_u128(1),
+            name: "Dev".into(),
+            host: "localhost".into(),
+            port: 3306,
+            user: "u".into(),
+            database: database.into(),
+            tls: Tls::Off,
+            ssh: None,
+            writable: true,
+        };
+        let id = connection("").id;
+        let job = Job {
+            id,
+            name: "a".into(),
+            source: Uuid::from_u128(2),
+            source_database: None,
+            destination: Destination::Connection(id),
+            destination_database: None,
+            tables: BTreeMap::new(),
+            include_new_tables: true,
+            schedule: Schedule::Manual,
+            scheduled_since: Local::now(),
+        };
+        let mut config = Config { connections: vec![connection("shop")], jobs: vec![job] };
+        let database = |config: &Config| {
+            let job = &config.jobs[0];
+            assert_eq!(job.source_database, None);
+            config.connections[0].with_database(job.destination_database.as_deref()).unwrap().database
+        };
+
+        config.save_connection(connection("")).unwrap();
+        assert_eq!(database(&config), "shop");
+        assert!(config.clone().save_connection(connection("other")).is_err());
+        config.save_connection(connection("shop")).unwrap();
+        assert_eq!(config.jobs[0].destination_database, None);
+        config.save_connection(connection("other")).unwrap();
+        assert_eq!(database(&config), "other");
+        assert!(config.save_connection(Connection { writable: false, ..connection("other") }).is_err());
+
+        assert!(connection("").with_database(None).is_err());
+        assert!(connection("shop").with_database(Some("other")).is_err());
+        assert_eq!(connection("").address(), "u@localhost:3306");
     }
 
     #[test]
