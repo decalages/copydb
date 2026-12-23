@@ -247,7 +247,7 @@ fn read_json<T: DeserializeOwned + Default>(path: &Path) -> Result<T> {
 }
 
 /// Writes a sibling file and renames it, so a crash cannot truncate the original.
-fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+pub(crate) fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
     let write = || -> Result<()> {
         let mut file = fs::File::create(&temporary)?;

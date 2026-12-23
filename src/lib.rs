@@ -10,5 +10,6 @@ pub mod db;
 pub mod schedule;
 pub mod service;
 pub mod sql;
+pub mod transfer;
 pub mod tunnel;
 pub mod ui;

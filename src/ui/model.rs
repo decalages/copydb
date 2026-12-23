@@ -16,7 +16,7 @@ use crate::{
     config::{Config, Connection, Job, RunRecord, Store, Trigger},
     copy::Event,
     db::TableInfo,
-    service,
+    service, transfer,
 };
 
 const SCHEDULE_CHECK: Duration = Duration::from_secs(5);
@@ -295,6 +295,15 @@ impl Model {
             }
             Ok(())
         })
+    }
+
+    pub fn import(
+        &mut self,
+        connections: Vec<Connection>,
+        jobs: Vec<Job>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.change(cx, |config| transfer::add(config, connections, jobs))
     }
 
     pub fn delete_connection(&mut self, id: Uuid, cx: &mut Context<Self>) -> Result<()> {

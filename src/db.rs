@@ -19,6 +19,9 @@ pub struct Database {
 
 impl Database {
     pub async fn open(connection: &Connection, password: Option<&str>) -> Result<Self> {
+        // Possible after an import, as other clients do not need one.
+        anyhow::ensure!(!connection.user.is_empty(), "the connection “{}” has no user yet", connection.name);
+        anyhow::ensure!(!connection.database.is_empty(), "the connection “{}” has no database yet", connection.name);
         let tunnel = match &connection.ssh {
             Some(ssh) => Some(Tunnel::open(ssh, &connection.host, connection.port).await?),
             None => None,

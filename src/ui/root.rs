@@ -21,6 +21,7 @@ use super::{
     job_form::JobForm,
     job_page::{self, describe_tables},
     model::{Model, ModelEvent},
+    transfer_page::{TransferEvent, TransferPage},
 };
 use crate::config::{Destination, Outcome, Trigger};
 
@@ -29,6 +30,7 @@ enum Page {
     Job(Uuid),
     JobForm { id: Option<Uuid>, form: Entity<JobForm>, _events: Subscription },
     ConnectionForm { id: Option<Uuid>, form: Entity<ConnectionForm>, _events: Subscription },
+    Transfer { page: Entity<TransferPage>, _events: Subscription },
 }
 
 pub struct RootView {
@@ -116,6 +118,22 @@ impl RootView {
             FormEvent::DeleteRequested(id) => this.confirm_delete_connection(*id, window, cx),
         });
         self.page = Page::ConnectionForm { id, form, _events: events };
+        cx.notify();
+    }
+
+    fn show_transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.new(|_| TransferPage::new(self.model.clone()));
+        let events = cx.subscribe_in(&page, window, |this, _, event, window, cx| {
+            let message = match event {
+                TransferEvent::Imported(summary) => {
+                    this.show_default(cx);
+                    summary.clone()
+                }
+                TransferEvent::Exported(path) => format!("Exported to {}", path.display()),
+            };
+            window.push_notification(Notification::success(message), cx);
+        });
+        self.page = Page::Transfer { page, _events: events };
         cx.notify();
     }
 
@@ -253,13 +271,19 @@ impl RootView {
             .active(matches!(self.page, Page::ConnectionForm { id: None, .. }))
             .on_click(cx.listener(|this, _, window, cx| this.edit_connection(None, window, cx)));
 
+        let transfer = SidebarMenuItem::new("Import and export")
+            .id("transfer")
+            .icon(IconName::ArrowLeftRight)
+            .active(matches!(self.page, Page::Transfer { .. }))
+            .on_click(cx.listener(|this, _, window, cx| this.show_transfer(window, cx)));
+
         Sidebar::new("navigation")
             .collapsible(SidebarCollapsible::None)
             .w(px(240.))
             .child(SidebarGroup::new("Jobs").child(SidebarMenu::new().children(jobs).child(new_job)))
             .child(
                 SidebarGroup::new("Connections")
-                    .child(SidebarMenu::new().children(connections).child(new_connection)),
+                    .child(SidebarMenu::new().children(connections).child(new_connection).child(transfer)),
             )
             // Only macOS shows the menu bar.
             .when(!cfg!(target_os = "macos"), |sidebar| {
@@ -299,6 +323,13 @@ impl RootView {
                             .when(connections < 2, |button| button.primary())
                             .on_click(cx.listener(|this, _, window, cx| this.edit_connection(None, window, cx))),
                     )
+                    .when(connections < 2, |this| {
+                        this.child(
+                            Button::new("import-connections")
+                                .label("Import connections")
+                                .on_click(cx.listener(|this, _, window, cx| this.show_transfer(window, cx))),
+                        )
+                    })
                     .when(connections >= 2, |this| {
                         this.child(
                             Button::new("add-job")
@@ -325,6 +356,7 @@ impl Render for RootView {
             }
             Page::JobForm { form, .. } => form.clone().into_any_element(),
             Page::ConnectionForm { form, .. } => form.clone().into_any_element(),
+            Page::Transfer { page, .. } => page.clone().into_any_element(),
         };
         h_flex()
             .track_focus(&self.focus)

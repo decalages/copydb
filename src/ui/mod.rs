@@ -7,6 +7,7 @@ mod job_page;
 mod model;
 mod options;
 mod root;
+mod transfer_page;
 
 use std::borrow::Cow;
 
@@ -16,7 +17,7 @@ use crate::config::Store;
 use model::Model;
 use root::RootView;
 
-gpui_kit::assets::icon_assets!(ExtraIcons, [Circle, Copy, Database, Pencil, Play, Trash]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [ArrowLeftRight, Circle, Copy, Database, Pencil, Play, Trash]);
 
 /// The components' own icons plus the ones only this app uses.
 struct AppAssets;

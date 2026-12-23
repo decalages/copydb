@@ -51,6 +51,25 @@ unzip -p "Refresh shop 2026-12-23 07-00-00.zip" | mysql my_database
 
 The files are not encrypted. On macOS and Linux only your user account can read them.
 
+## Import and export
+
+**Import and export** in the sidebar adds connections saved by other clients. The ones found on this computer have a button of their own; for the others, choose the file:
+
+| Client | File |
+|---|---|
+| HeidiSQL | On Windows, the file from **Tools → Export settings file**, or `portable_settings.txt`. Elsewhere, `~/.config/heidisql/settings.json` |
+| Sequel Ace, Sequel Pro | `Favorites.plist`, or a file of exported favorites |
+| TablePlus | `Connections.plist` from its `Data` folder. Its own encrypted exports cannot be read |
+| DBeaver | `data-sources.json`, or an exported project (`.dbp`) |
+| MySQL Workbench | `connections.xml` |
+
+- Only HeidiSQL's passwords are imported, into the system keychain. The other clients lock theirs away, so enter them once in Copydb.
+- Imported connections never allow jobs to replace tables until you turn that on.
+- SSH passwords are not imported, and PuTTY keys (`.ppk`) do not work with the system's `ssh`. Convert them with `puttygen key.ppk -O private-openssh -o key`, then choose the new file.
+- Connections that use a socket or a named pipe are left out.
+
+**Export** saves all connections and jobs to one file, without passwords. Importing it brings back the jobs with their schedules, and the databases where they may replace tables.
+
 ## Schedules
 
 Scheduled jobs run while the app is open. On macOS that includes when its window is closed; on Windows and Linux, closing the window quits. A run that was missed, because the computer slept or the app was not open, happens once as soon as possible.
