@@ -240,9 +240,9 @@ footer p { margin-right: auto; }
       <div>
         <h3>macOS</h3>
         <p>Apple Silicon and Intel. Open the <code>.dmg</code> and drag Copydb onto Applications.</p>
-        <p>Or with Homebrew, which also adds the <code>copydb</code> command:</p>
+        <p>Or with Homebrew. This adds the <code>copydb</code> command and removes the quarantine that macOS puts on downloads, so Copydb opens without being checked first:</p>
         <div class="command"><pre>brew install --cask decalages/tap/copydb</pre><button type="button">Copy</button></div>
-        <p>If it is blocked, choose “Open Anyway” in System Settings → Privacy &amp; Security, or run:</p>
+        <p>If the <code>.dmg</code> version is blocked, choose “Open Anyway” in System Settings → Privacy &amp; Security, or run:</p>
         <div class="command"><pre>xattr -dr com.apple.quarantine /Applications/Copydb.app</pre><button type="button">Copy</button></div>
         <a class="button" data-asset="macos-universal.dmg" href="https://github.com/decalages/copydb/releases/latest">Download for macOS</a>
       </div>
