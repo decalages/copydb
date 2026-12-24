@@ -4,7 +4,7 @@ A desktop app that copies MySQL tables from one database to another, for example
 
 Built with Rust, [GPUI Kit](https://github.com/longbridge/gpui-kit) and [mysql_async](https://github.com/blackbeam/mysql_async).
 
-**[Download the latest version](https://github.com/decalages/copydb/releases/latest)** for macOS, Windows or Linux.
+**[Download the latest version](https://github.com/decalages/copydb/releases/latest)** for macOS, Windows or Linux, or see the [website](https://decalages.github.io/copydb/).
 
 ![A job that copies the tables of a production database to a development one](https://raw.githubusercontent.com/decalages/copydb/main/docs/images/job.png)
 

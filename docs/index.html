@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Copydb: copy MySQL tables from production to dev</title>
+<meta name="description" content="A native desktop app that copies MySQL tables from one database to another, directly or through SSH, by hand or on a schedule. Free and open source, for macOS, Windows and Linux.">
+<link rel="canonical" href="https://decalages.github.io/copydb/">
+<link rel="icon" href="site/icon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://decalages.github.io/copydb/">
+<meta property="og:title" content="Copydb: copy MySQL tables from production to dev">
+<meta property="og:description" content="Directly or through SSH, by hand or on a schedule. Free and open source.">
+<meta property="og:image" content="https://decalages.github.io/copydb/site/preview.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b1022">
+<style>
+:root {
+  color-scheme: dark;
+  --ground: #0b1022; --panel: #131a33; --line: #26305a;
+  --ink: #eaf1ff; --soft: #a9b4d3; --blue: #8ab4ff; --orange: #ffb73d;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+body { margin: 0; background: var(--ground); color: var(--ink); overflow-x: clip;
+  font: 16px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: var(--blue); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; border-radius: 6px; }
+h1, h2, h3, p, ol, dl, dd, figure { margin: 0; }
+h1, h2 { line-height: 1.1; letter-spacing: -.025em; text-wrap: balance; }
+h1 { font-size: clamp(34px, 5.4vw, 56px); font-weight: 750; }
+h2 { font-size: clamp(27px, 3.4vw, 38px); font-weight: 700; }
+h3 { font-size: 17px; line-height: 1.35; }
+code, pre { font: 14px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+code { overflow-wrap: anywhere; }
+.wrap { width: min(1120px, 100% - 40px); margin-inline: auto; }
+.soft { color: var(--soft); }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 16px; top: 16px; z-index: 9; background: var(--ground); padding: 8px 12px; }
+
+header { position: sticky; top: 0; z-index: 5; background: var(--ground); border-bottom: 1px solid var(--line); }
+header .wrap { display: flex; align-items: center; gap: 24px; height: 72px; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; color: var(--ink); font-size: 18px; font-weight: 700; text-decoration: none; }
+.version { border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; color: var(--blue); font-size: 13px; font-weight: 500; }
+nav { display: flex; gap: 24px; }
+nav a { color: var(--soft); text-decoration: none; }
+nav a:hover { color: var(--ink); }
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 8px 20px; border: 1px solid var(--line);
+  border-radius: 9px; color: var(--ink); font-weight: 600; text-decoration: none; }
+.button:hover { border-color: var(--blue); }
+.main { background: var(--blue); border-color: var(--blue); color: #0b1022; }
+.main:hover { background: #a9c8ff; }
+
+.hero { padding-top: clamp(48px, 7vw, 88px); text-align: center; background: linear-gradient(#0b1022, #1d2850 62%, #0b1022); }
+.hero h1 { max-width: 15em; margin-inline: auto; }
+.lead { max-width: 39em; margin: 20px auto 0; color: var(--soft); font-size: clamp(17px, 1.7vw, 19px); }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 30px; }
+.facts { margin-top: 18px; color: var(--soft); font-size: 15px; }
+.window { overflow: hidden; border: 1px solid #3a4678; border-radius: 12px; background: #0a0a0a; }
+.window::before { content: ""; display: block; height: 30px; border-bottom: 1px solid #222;
+  background: radial-gradient(circle at 18px 15px, #ff5f57 5.5px, #0000 6px), radial-gradient(circle at 38px 15px, #febc2e 5.5px, #0000 6px), radial-gradient(circle at 58px 15px, #28c840 5.5px, #0000 6px), #171717; }
+.hero .window { max-width: 980px; margin: 52px auto 0; box-shadow: 0 30px 80px #02040dcc; }
+.caption { margin-top: 16px; color: var(--soft); font-size: 15px; }
+
+section { padding-block: clamp(52px, 7vw, 92px); }
+.hero { padding-bottom: 40px; }
+.intro { max-width: 42em; margin: 14px 0 36px; color: var(--soft); font-size: 17px; }
+.moving { padding-block: 0; }
+.moving p { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 20px 26px; }
+
+.stages { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; padding: 0; list-style: none; }
+.stages li { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.stages svg { display: block; width: 100%; background: #0e1530; border-bottom: 1px solid var(--line); }
+.stages div { padding: 20px 22px 24px; }
+.stages p { margin-top: 6px; color: var(--soft); }
+svg text { font: 600 13px ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.promises { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 40px; margin-top: 34px; padding: 0; list-style: none; color: var(--soft); }
+.promises strong { color: var(--ink); }
+
+.tint { background: #10172f; border-block: 1px solid var(--line); }
+.features { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 34px 40px; }
+.features svg { width: 26px; height: 26px; margin-bottom: 10px; fill: none; stroke: var(--orange); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.features p { margin-top: 5px; color: var(--soft); }
+
+.shots { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px 26px; margin-top: 36px; }
+.shots a { display: block; }
+.shots a:hover .window { border-color: var(--blue); }
+figcaption { margin-top: 12px; color: var(--soft); }
+
+.systems { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.systems > div { display: flex; flex-direction: column; gap: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 24px; }
+.systems h3 { font-size: 20px; }
+.systems p { color: var(--soft); }
+.systems .button { margin-top: auto; }
+.command { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 9px; background: #080c1b; padding: 6px 6px 6px 14px; }
+.command pre { flex: 1; margin: 0; overflow-x: auto; padding-block: 8px; }
+.command button { flex: none; min-height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+.command button:hover { border-color: var(--blue); }
+.more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 40px; margin-top: 40px; }
+.more p { margin: 6px 0 12px; color: var(--soft); }
+
+footer { border-top: 1px solid var(--line); padding-block: 34px; color: var(--soft); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 10px 26px; }
+footer span { margin-right: auto; }
+
+@media (max-width: 900px) {
+  nav { display: none; }
+  .stages, .systems { grid-template-columns: minmax(0, 1fr); }
+  .stages li { display: grid; grid-template-columns: 240px minmax(0, 1fr); align-items: center; }
+  .stages svg { height: 100%; border-bottom: 0; border-right: 1px solid var(--line); }
+  .features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 620px) {
+  .stages li { display: flex; align-items: stretch; }
+  .stages svg { height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .features, .shots, .promises, .more { grid-template-columns: minmax(0, 1fr); }
+  .window::before { height: 22px; background-size: auto; background-position: 0 -4px; }
+  .actions .button { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to the content</a>
+<header>
+  <div class="wrap">
+    <a class="brand" href="#content"><img src="site/icon.svg" width="38" height="38" alt="">Copydb <span class="version" data-version hidden></span></a>
+    <nav aria-label="Sections">
+      <a href="#safe">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/decalages/copydb">GitHub</a>
+    </nav>
+    <a class="button main" href="#install">Download</a>
+  </div>
+</header>
+
+<main id="content">
+<section class="hero">
+  <div class="wrap">
+    <h1>Production tables on your dev machine, every morning.</h1>
+    <p class="lead">Copydb copies MySQL tables from one database to another, directly or through SSH, by hand or on a schedule. It can also save them to a zipped backup.</p>
+    <div class="actions">
+      <a class="button main" data-download href="https://github.com/decalages/copydb/releases/latest">Download Copydb</a>
+      <a class="button" href="https://github.com/decalages/copydb">View on GitHub</a>
+    </div>
+    <p class="facts">Free and open source, for macOS, Windows and Linux. No account, no telemetry.</p>
+    <div class="window"><img src="site/copying.webp" width="2080" height="1440" alt="Copydb copying seven tables of a shop database to a local one, with the progress of each table"></div>
+    <p class="caption">A native app written in Rust with GPUI, the interface library behind the Zed editor. Sample data.</p>
+  </div>
+</section>
+
+<section class="moving">
+  <div class="wrap">
+    <p><strong>Already using HeidiSQL, Sequel Ace, TablePlus, DBeaver or MySQL Workbench?</strong> <span class="soft">Copydb imports the connections you saved there, SSH settings included. You only enter the passwords again; HeidiSQL’s come along too.</span></p>
+  </div>
+</section>
+
+<section id="safe">
+  <div class="wrap">
+    <h2>A failed copy changes nothing</h2>
+    <p class="intro">Your dev tables stay in place and usable while the new ones load. If the connection drops halfway or you cancel, they are still there, as they were.</p>
+    <ol class="stages">
+      <li>
+        <svg viewBox="0 0 340 190" role="img" aria-label="New tables load next to the existing ones">
+          <g fill="#2b3a67"><rect x="24" y="30" width="126" height="34" rx="6"/><rect x="24" y="78" width="126" height="34" rx="6"/><rect x="24" y="126" width="126" height="34" rx="6"/></g>
+          <g fill="none" stroke="#8ab4ff" stroke-width="2" stroke-dasharray="5 5"><rect x="190" y="30" width="126" height="34" rx="6"/><rect x="190" y="78" width="126" height="34" rx="6"/><rect x="190" y="126" width="126" height="34" rx="6"/></g>
+          <path fill="#8ab4ff" d="M196 30h114a6 6 0 0 1 6 6v22a6 6 0 0 1-6 6H196a6 6 0 0 1-6-6V36a6 6 0 0 1 6-6ZM196 78h58v34h-58a6 6 0 0 1-6-6V84a6 6 0 0 1 6-6Z"/>
+          <g fill="#eaf1ff"><text x="38" y="52">customers</text><text x="38" y="100">orders</text><text x="38" y="148">products</text></g>
+          <text x="204" y="52" fill="#0b1022">customers</text><text x="204" y="100" fill="#0b1022">orders</text><text x="204" y="148" fill="#8ab4ff">products</text>
+        </svg>
+        <div><h3>1. Load beside</h3><p>Every table arrives under a temporary name, next to the one you are using.</p></div>
+      </li>
+      <li>
+        <svg viewBox="0 0 340 190" role="img" aria-label="All new tables have arrived">
+          <g fill="#2b3a67"><rect x="24" y="30" width="126" height="34" rx="6"/><rect x="24" y="78" width="126" height="34" rx="6"/><rect x="24" y="126" width="126" height="34" rx="6"/></g>
+          <g fill="#8ab4ff"><rect x="190" y="30" width="126" height="34" rx="6"/><rect x="190" y="78" width="126" height="34" rx="6"/><rect x="190" y="126" width="126" height="34" rx="6"/></g>
+          <g fill="#eaf1ff"><text x="38" y="52">customers</text><text x="38" y="100">orders</text><text x="38" y="148">products</text></g>
+          <g fill="#0b1022"><text x="204" y="52">customers</text><text x="204" y="100">orders</text><text x="204" y="148">products</text></g>
+          <g fill="none" stroke="#0b1022" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m288 47 5 5 9-10M288 95l5 5 9-10M288 143l5 5 9-10"/></g>
+        </svg>
+        <div><h3>2. Wait for all of them</h3><p>Nothing is replaced until the last row of the last table is in.</p></div>
+      </li>
+      <li>
+        <svg viewBox="0 0 340 190" role="img" aria-label="The new tables take the place of the old ones">
+          <g fill="none" stroke="#3a4678" stroke-width="2" stroke-dasharray="5 5"><rect x="190" y="30" width="126" height="34" rx="6"/><rect x="190" y="78" width="126" height="34" rx="6"/><rect x="190" y="126" width="126" height="34" rx="6"/></g>
+          <g fill="#8ab4ff"><rect x="24" y="30" width="126" height="34" rx="6"/><rect x="24" y="78" width="126" height="34" rx="6"/><rect x="24" y="126" width="126" height="34" rx="6"/></g>
+          <g fill="#0b1022"><text x="38" y="52">customers</text><text x="38" y="100">orders</text><text x="38" y="148">products</text></g>
+          <path d="M282 95H176m18-18-18 18 18 18" fill="none" stroke="#ffb73d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div><h3>3. Swap</h3><p>The new tables take the place of the old ones, with their indexes, foreign keys and triggers.</p></div>
+      </li>
+    </ol>
+    <ul class="promises">
+      <li><strong>Production is only read.</strong> The source is opened in a read-only session, and all tables come from one consistent snapshot.</li>
+      <li><strong>No wrong direction.</strong> A connection cannot be a destination until you allow it on that connection.</li>
+      <li><strong>Other tables stay untouched.</strong> Only the ones you select are replaced, and foreign keys that point to them are kept.</li>
+      <li><strong>Room for both.</strong> The destination needs space for the old and the new tables during a copy.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="features" class="tint">
+  <div class="wrap">
+    <h2>Set it up once</h2>
+    <p class="intro">Choose the tables, choose when, and stop writing dump scripts.</p>
+    <div class="features">
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><h3>Schedules</h3><p>Every few minutes, daily, on weekdays or weekly. A run missed while the computer slept happens once it wakes.</p></div>
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18v-3a9 9 0 0 1 18 0v3M8 18v-3a4 4 0 0 1 8 0v3M2 18h20"/></svg><h3>SSH tunnels</h3><p>On either side, with the aliases, jump hosts and keys of your <code>~/.ssh/config</code> and agent.</p></div>
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v4H4zM5.500 8v12h13V8M10 12h4"/></svg><h3>Zipped backups</h3><p>Save tables to a zip holding one SQL file, and keep the latest few. The folder can be one that OneDrive or iCloud syncs.</p></div>
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM3 10h18M9 10v9"/></svg><h3>Structure only</h3><p>Copy logs and sessions as empty tables, and leave out the ones you never need.</p></div>
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4.500"/><path d="M11.500 11.500 20 3M16 7l3 3"/></svg><h3>Passwords in the keychain</h3><p>They are kept by your system, never in Copydb’s own files or in its exports.</p></div>
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4"/></svg><h3>Import and export</h3><p>Bring connections from other clients, or move your connections and jobs to another computer.</p></div>
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 8.500h18M14 6.250h4"/></svg><h3>Out of the way</h3><p>Starts when you log in and runs from the menu bar or notification area, with its window closed.</p></div>
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg><h3>Command line</h3><p><code>copydb run "Refresh shop"</code> runs a job from a script, cron or launchd.</p></div>
+      <div><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg><h3>Updates</h3><p>Copydb tells you about new versions, or installs them by itself if you prefer. You can also turn this off.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="screenshots">
+  <div class="wrap">
+    <h2>Screenshots</h2>
+    <div class="shots">
+      <figure><a href="site/job.webp"><div class="window"><img src="site/job.webp" width="2080" height="1440" loading="lazy" alt="The form of a job, with its source, destination, schedule and tables"></div></a><figcaption>Choose the tables of a job and when it runs</figcaption></figure>
+      <figure><a href="site/confirm.webp"><div class="window"><img src="site/confirm.webp" width="2080" height="1440" loading="lazy" alt="A question that names the destination before its tables are replaced"></div></a><figcaption>Copydb names the destination before it replaces anything</figcaption></figure>
+      <figure><a href="site/connection.webp"><div class="window"><img src="site/connection.webp" width="2080" height="1440" loading="lazy" alt="The form of a connection, with the SSH tunnel and access switches"></div></a><figcaption>Connections are read-only until you decide otherwise</figcaption></figure>
+      <figure><a href="site/settings.webp"><div class="window"><img src="site/settings.webp" width="2080" height="1440" loading="lazy" alt="Settings for starting at login, the menu bar icon and updates"></div></a><figcaption>Start at login, menu bar icon and updates</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section id="install" class="tint">
+  <div class="wrap">
+    <h2>Install</h2>
+    <p class="intro">Copydb is not signed by a registered developer, so your system may block the first launch. Here is how to open it.</p>
+    <div class="systems">
+      <div>
+        <h3>macOS</h3>
+        <p>Apple Silicon and Intel. Open the <code>.dmg</code> and drag Copydb onto Applications.</p>
+        <p>If it is blocked, choose “Open Anyway” in System Settings → Privacy &amp; Security, or run:</p>
+        <div class="command"><pre>xattr -dr com.apple.quarantine /Applications/Copydb.app</pre><button type="button">Copy</button></div>
+        <a class="button" data-asset="macos-universal.dmg" href="https://github.com/decalages/copydb/releases/latest">Download for macOS</a>
+      </div>
+      <div>
+        <h3>Windows</h3>
+        <p>64-bit. Extract the <code>.zip</code>, then open <code>copydb-gui.exe</code>. <code>copydb.exe</code> is the same program for terminals and scripts.</p>
+        <p>If it is blocked, choose “More info”, then “Run anyway”.</p>
+        <a class="button" data-asset="windows-x86_64.zip" href="https://github.com/decalages/copydb/releases/latest">Download for Windows</a>
+      </div>
+      <div>
+        <h3>Linux</h3>
+        <p>x86-64. Extract the <code>.tar.gz</code>, then run <code>./copydb</code>. An icon and a <code>.desktop</code> file are included for your applications menu.</p>
+        <a class="button" data-asset="linux-x86_64.tar.gz" href="https://github.com/decalages/copydb/releases/latest">Download for Linux</a>
+      </div>
+    </div>
+    <div class="more">
+      <div>
+        <h3>What has been tested</h3>
+        <p>Copydb is used with MySQL on macOS. The Windows and Linux versions, MariaDB and TLS connections still need testers: <a href="https://github.com/decalages/copydb/issues">tell us how it goes</a>. Views, procedures and events are not copied.</p>
+      </div>
+      <div>
+        <h3>From source</h3>
+        <p>With a recent version of Rust:</p>
+        <div class="command"><pre>cargo install --git https://github.com/decalages/copydb --locked</pre><button type="button">Copy</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>Copydb is open source under the MIT license.</span>
+    <a href="https://github.com/decalages/copydb#readme">Documentation</a>
+    <a href="https://github.com/decalages/copydb/releases">Releases</a>
+    <a href="https://github.com/decalages/copydb/issues">Issues</a>
+  </div>
+</footer>
+
+<script>
+{
+  for (const button of document.querySelectorAll('.command button')) {
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(button.previousElementSibling.textContent);
+        button.textContent = 'Copied';
+      } catch {
+        getSelection().selectAllChildren(button.previousElementSibling);
+        button.textContent = 'Selected';
+      }
+      setTimeout(() => { button.textContent = 'Copy'; }, 2000);
+    });
+  }
+
+  // Until this answers, or if it does not, the links lead to the release page.
+  const link = 'https://github.com/decalages/copydb/releases/download/';
+  fetch('https://api.github.com/repos/decalages/copydb/releases/latest')
+    .then(response => response.ok ? response.json() : Promise.reject())
+    .then(release => {
+      const find = end => release.assets.map(asset => asset.browser_download_url)
+        .find(url => url.startsWith(link) && url.endsWith(end));
+      for (const button of document.querySelectorAll('[data-asset]')) {
+        const url = find(button.dataset.asset);
+        if (url) button.href = url;
+      }
+      for (const label of document.querySelectorAll('[data-version]')) {
+        label.textContent = release.tag_name;
+        label.hidden = false;
+      }
+      const agent = navigator.userAgent;
+      const system = /Android|iPhone|iPad/.test(agent) ? null
+        : /Mac/.test(agent) ? ['macOS', 'macos-universal.dmg']
+        : /Windows/.test(agent) ? ['Windows', 'windows-x86_64.zip']
+        : /Linux/.test(agent) ? ['Linux', 'linux-x86_64.tar.gz'] : null;
+      const url = system && find(system[1]);
+      if (url) {
+        const button = document.querySelector('[data-download]');
+        button.href = url;
+        button.textContent = `Download for ${system[0]}`;
+      }
+    })
+    .catch(() => {});
+}
+</script>
+</body>
+</html>
