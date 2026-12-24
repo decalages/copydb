@@ -10,7 +10,7 @@ Built with Rust, [GPUI Kit](https://github.com/longbridge/gpui-kit) and [mysql_a
 
 ## Installation
 
-- macOS (Apple Silicon and Intel): open the `.dmg` and drag Copydb onto Applications.
+- macOS (Apple Silicon and Intel): open the `.dmg` and drag Copydb onto Applications. Or with Homebrew, which also adds the `copydb` command: `brew install --cask decalages/tap/copydb`.
 - Windows: extract the `.zip`, then open `copydb-gui.exe`. `copydb.exe` is the same program for terminals and scripts.
 - Linux (x86-64): extract the `.tar.gz`, then run `./copydb`. For an entry in the applications menu, copy `copydb` to a folder of your `PATH`, `copydb.desktop` to `~/.local/share/applications` and `copydb.png` to `~/.local/share/icons`.
 
