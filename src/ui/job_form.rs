@@ -747,7 +747,7 @@ impl Render for JobForm {
                     .col_span(2)
                     .child(schedule)
                     .when(repeat != Repeat::Manual, |field| {
-                        field.description(if cfg!(target_os = "macos") {
+                        field.description(if super::stays_without_window(cx) {
                             "Runs while Copydb is open, even with its window closed"
                         } else {
                             "Runs while Copydb is open"

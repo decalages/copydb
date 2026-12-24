@@ -2,5 +2,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 fn main() -> anyhow::Result<()> {
-    copydb::ui::run()
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    copydb::ui::run(&arguments.iter().map(String::as_str).collect::<Vec<_>>())
 }

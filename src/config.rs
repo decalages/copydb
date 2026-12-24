@@ -14,7 +14,7 @@ use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
-use crate::schedule::Schedule;
+use crate::{program::CONFIG_FOLDER, schedule::Schedule};
 
 const KEYCHAIN_SERVICE: &str = "copydb";
 /// Kept for each job, so that a frequent one cannot push out the others.
@@ -190,8 +190,41 @@ pub struct RunRecord {
     pub file: Option<PathBuf>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Updates {
+    Off,
+    /// Look for them, and let the user decide.
+    #[default]
+    Notify,
+    Install,
+}
+
+/// How the app behaves on this computer. Not part of an export.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Whether there is an icon in the menu bar or notification area.
+    pub tray: bool,
+    pub updates: Updates,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { tray: true, updates: Updates::default() }
+    }
+}
+
+impl Settings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default, skip_serializing_if = "Settings::is_default")]
+    pub settings: Settings,
     #[serde(default)]
     pub connections: Vec<Connection>,
     #[serde(default)]
@@ -246,7 +279,7 @@ pub struct Store {
 impl Store {
     /// `COPYDB_CONFIG_DIR` overrides the default location.
     pub fn open_default() -> Result<Self> {
-        let dir = match std::env::var_os("COPYDB_CONFIG_DIR") {
+        let dir = match std::env::var_os(CONFIG_FOLDER) {
             Some(dir) => PathBuf::from(dir),
             None => dirs::config_dir().context("no configuration folder on this system")?.join("copydb"),
         };
@@ -257,6 +290,10 @@ impl Store {
         let dir = dir.into();
         fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
         Ok(Self { dir })
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.dir
     }
 
     pub fn load_config(&self) -> Result<Config> {
@@ -412,7 +449,7 @@ mod tests {
             schedule: Schedule::Manual,
             scheduled_since: Local::now(),
         };
-        let mut config = Config { connections: vec![connection("shop")], jobs: vec![job] };
+        let mut config = Config { connections: vec![connection("shop")], jobs: vec![job], ..Default::default() };
         let database = |config: &Config| {
             let job = &config.jobs[0];
             assert_eq!(job.source_database, None);

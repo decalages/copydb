@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
-    config::{Config, Connection, Job, RunRecord, Store, Trigger},
+    config::{Config, Connection, Job, RunRecord, Settings, Store, Trigger},
     copy::Event,
     db::TableInfo,
     service, transfer,
@@ -30,6 +30,8 @@ pub struct Model {
     /// Kept apart from the history, whose file may not be writable.
     last_started: HashMap<Uuid, DateTime<Local>>,
     quit_when_idle: bool,
+    /// Set while a new version is being put in place.
+    paused: bool,
     _scheduler: Task<()>,
 }
 
@@ -57,6 +59,8 @@ pub enum TableState {
 pub enum ModelEvent {
     Finished(RunRecord),
     Problem(String),
+    /// Asks the window to show the settings.
+    SettingsRequested,
 }
 
 impl EventEmitter<ModelEvent> for Model {}
@@ -107,6 +111,7 @@ impl Model {
             queue: VecDeque::new(),
             last_started,
             quit_when_idle: false,
+            paused: false,
             _scheduler: scheduler,
         }
     }
@@ -121,6 +126,11 @@ impl Model {
 
     pub fn is_queued(&self, job: Uuid) -> bool {
         self.queue.iter().any(|(queued, _)| *queued == job)
+    }
+
+    /// Whether no job is running or waiting.
+    pub fn is_idle(&self) -> bool {
+        self.running.is_none() && self.queue.is_empty()
     }
 
     fn is_active(&self, job: Uuid) -> bool {
@@ -158,7 +168,7 @@ impl Model {
 
     /// Jobs run one at a time; others wait for their turn.
     pub fn start(&mut self, job: Uuid, trigger: Trigger, cx: &mut Context<Self>) {
-        if self.is_active(job) || self.quit_when_idle {
+        if self.is_active(job) || self.quit_when_idle || self.paused {
             return;
         }
         self.queue.push_back((job, trigger));
@@ -252,6 +262,15 @@ impl Model {
         }
     }
 
+    /// Starts no more jobs until `resume`.
+    pub fn pause(&mut self) {
+        self.paused = true;
+    }
+
+    pub fn resume(&mut self) {
+        self.paused = false;
+    }
+
     /// Lets a running copy clean up behind itself first.
     pub fn quit(&mut self, cx: &mut Context<Self>) {
         self.quit_when_idle = true;
@@ -284,6 +303,13 @@ impl Model {
     /// Adds the connection, or replaces the one with the same id.
     pub fn save_connection(&mut self, connection: Connection, cx: &mut Context<Self>) -> Result<()> {
         self.change(cx, |config| config.save_connection(connection))
+    }
+
+    pub fn save_settings(&mut self, settings: Settings, cx: &mut Context<Self>) -> Result<()> {
+        self.change(cx, |config| {
+            config.settings = settings;
+            Ok(())
+        })
     }
 
     pub fn import(

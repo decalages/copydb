@@ -3,12 +3,15 @@ use std::process::ExitCode;
 use copydb::{
     config::{Outcome, Store, Trigger},
     copy::Event,
+    program::{BACKGROUND, UPDATED},
     service, ui,
+    update::{self, ADOPT},
 };
 use tokio_util::sync::CancellationToken;
 
 const HELP: &str = "\
 copydb              Open the app
+copydb --background Open the app without its window
 copydb list         List the saved jobs
 copydb run <job>    Run a saved job by name, for use from cron or scripts";
 
@@ -16,7 +19,8 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match arguments[..] {
-        [] => ui::run(),
+        [] | [BACKGROUND | UPDATED, ..] => ui::run(&arguments),
+        [ADOPT] => update::adopt_passwords(std::io::stdin()),
         ["list"] => list(),
         ["run", name] => return run(name),
         ["--version" | "-V"] => {

@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     backup::file_stem,
-    config::{Config, Connection, Job, SshTunnel, Tls, write_json},
+    config::{Config, Connection, Job, Settings, SshTunnel, Tls, write_json},
 };
 
 const MAX_FILE_BYTES: u64 = 50_000_000;
@@ -33,7 +33,8 @@ struct Export {
 }
 
 pub fn export(config: &Config, path: &Path) -> Result<()> {
-    write_json(path, &Export { copydb_export: 1, config: config.clone() })
+    let config = Config { settings: Settings::default(), ..config.clone() };
+    write_json(path, &Export { copydb_export: 1, config })
 }
 
 /// What a file offers to import.
@@ -827,7 +828,7 @@ mod tests {
         };
         let folder = BackupFolder { path: "/backups".into(), keep: Some(2) };
         let jobs = vec![job("Copy", Destination::Connection(target.id)), job("Save", Destination::Folder(folder))];
-        let config = Config { connections: vec![source.clone(), target], jobs };
+        let config = Config { connections: vec![source.clone(), target], jobs, ..Default::default() };
 
         let path = std::env::temp_dir().join(format!("copydb-test-{}.json", Uuid::new_v4()));
         export(&config, &path).unwrap();

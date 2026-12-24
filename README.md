@@ -74,7 +74,7 @@ The files are not encrypted. On macOS and Linux only your user account can read 
 
 ## Schedules
 
-Scheduled jobs run while the app is open. On macOS that includes when its window is closed; on Windows and Linux, closing the window quits. A run that was missed, because the computer slept or the app was not open, happens once as soon as possible.
+Scheduled jobs run while the app is open, including when its window is closed (see below). A run that was missed, because the computer slept or the app was not open, happens once as soon as possible.
 
 To run a job without the app, for example from cron or launchd:
 
@@ -83,6 +83,20 @@ copydb run "Job name"
 ```
 
 On macOS the program is `/Applications/Copydb.app/Contents/MacOS/copydb`.
+
+## Running in the background
+
+**Settings** has a switch to start Copydb when you log in. It then starts without opening its window.
+
+Copydb shows an icon in the macOS menu bar, or in the notification area on Windows and Linux. Its menu opens the window and quits the app. On Windows and Linux, closing the window keeps Copydb running as long as that icon is there; without it, closing the window quits. GNOME only shows such icons with an extension such as AppIndicator.
+
+Opening Copydb again while it runs shows the window of the running one.
+
+## Updates
+
+Once a day, Copydb asks GitHub whether there is a newer version. In **Settings** you can turn that off, or have updates installed automatically. They are then installed when no job is running and the window is closed; with the window open, Copydb offers to restart.
+
+A download is only used if its checksum matches the one GitHub publishes and the new version starts on your computer. The folder that holds Copydb must be writable. On macOS, saved passwords are handed to the new version, so that the keychain does not ask about each of them again. It does ask after an update installed by hand.
 
 ## SSH
 

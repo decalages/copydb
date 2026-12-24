@@ -21,7 +21,9 @@ use super::{
     job_form::JobForm,
     job_page::{self, describe_tables},
     model::{Model, ModelEvent},
+    settings_page::SettingsPage,
     transfer_page::{TransferEvent, TransferPage},
+    updater::Updater,
 };
 use crate::config::{Destination, Outcome, Trigger};
 
@@ -31,19 +33,27 @@ enum Page {
     JobForm { id: Option<Uuid>, form: Entity<JobForm>, _events: Subscription },
     ConnectionForm { id: Option<Uuid>, form: Entity<ConnectionForm>, _events: Subscription },
     Transfer { page: Entity<TransferPage>, _events: Subscription },
+    Settings(Entity<SettingsPage>),
 }
 
 pub struct RootView {
     model: Entity<Model>,
+    updater: Entity<Updater>,
     page: Page,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
 impl RootView {
-    pub fn new(model: Entity<Model>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        model: Entity<Model>,
+        updater: Entity<Updater>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let subscriptions = vec![
             cx.observe(&model, |_, _, cx| cx.notify()),
+            cx.observe(&updater, |_, _, cx| cx.notify()),
             cx.subscribe_in(&model, window, |this, _, event, window, cx| {
                 this.report(event, window, cx);
             }),
@@ -54,11 +64,12 @@ impl RootView {
         };
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self { model, page, focus, _subscriptions: subscriptions }
+        Self { model, updater, page, focus, _subscriptions: subscriptions }
     }
 
     fn report(&mut self, event: &ModelEvent, window: &mut Window, cx: &mut Context<Self>) {
         let notification = match event {
+            ModelEvent::SettingsRequested => return self.show_settings(window, cx),
             ModelEvent::Problem(problem) => Notification::error(problem.clone()),
             ModelEvent::Finished(record) => {
                 let name = match self.model.read(cx).config().job(record.job) {
@@ -118,6 +129,12 @@ impl RootView {
             FormEvent::DeleteRequested(id) => this.confirm_delete_connection(*id, window, cx),
         });
         self.page = Page::ConnectionForm { id, form, _events: events };
+        cx.notify();
+    }
+
+    fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let page = cx.new(|cx| SettingsPage::new(self.model.clone(), self.updater.clone(), window, cx));
+        self.page = Page::Settings(page);
         cx.notify();
     }
 
@@ -280,6 +297,17 @@ impl RootView {
             .active(matches!(self.page, Page::Transfer { .. }))
             .on_click(cx.listener(|this, _, window, cx| this.show_transfer(window, cx)));
 
+        let settings = SidebarMenuItem::new("Settings")
+            .id("settings")
+            .icon(IconName::Settings)
+            .active(matches!(self.page, Page::Settings(_)))
+            .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx)));
+        let update = self.updater.read(cx).offered().map(|release| {
+            Button::new("update")
+                .label(format!("Update to {}", release.version))
+                .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx)))
+        });
+
         Sidebar::new("navigation")
             .collapsible(SidebarCollapsible::None)
             .w(px(240.))
@@ -288,14 +316,16 @@ impl RootView {
                 SidebarGroup::new("Connections")
                     .child(SidebarMenu::new().children(connections).child(new_connection).child(transfer)),
             )
+            .child(SidebarGroup::new("Copydb").child(SidebarMenu::new().child(settings)))
             // Only macOS shows the menu bar.
-            .when(!cfg!(target_os = "macos"), |sidebar| {
-                sidebar.footer(
+            .when(update.is_some() || !cfg!(target_os = "macos"), |sidebar| {
+                let about = (!cfg!(target_os = "macos")).then(|| {
                     Button::new("about")
                         .label("About Copydb")
                         .ghost()
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(About), cx)),
-                )
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(About), cx))
+                });
+                sidebar.footer(v_flex().w_full().gap_2().children(update).children(about))
             })
     }
 
@@ -360,6 +390,7 @@ impl Render for RootView {
             Page::JobForm { form, .. } => form.clone().into_any_element(),
             Page::ConnectionForm { form, .. } => form.clone().into_any_element(),
             Page::Transfer { page, .. } => page.clone().into_any_element(),
+            Page::Settings(page) => page.clone().into_any_element(),
         };
         h_flex()
             .track_focus(&self.focus)

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="62 72 900 900">
+  <!-- The shapes of copydb.svg in one colour, for the macOS menu bar.
+       The margin keeps it as small as the icons beside it. -->
+  <g fill="#000">
+    <ellipse cx="320" cy="238" rx="140" ry="50"/>
+    <path d="M180 284 A140 50 0 0 0 460 284 V356 A140 50 0 0 1 180 356 Z"/>
+    <path d="M180 400 A140 50 0 0 0 460 400 V472 A140 50 0 0 1 180 472 Z"/>
+    <ellipse cx="704" cy="590" rx="140" ry="50"/>
+    <path d="M564 636 A140 50 0 0 0 844 636 V708 A140 50 0 0 1 564 708 Z"/>
+    <path d="M564 752 A140 50 0 0 0 844 752 V824 A140 50 0 0 1 564 824 Z"/>
+  </g>
+  <path d="M540 290 H624 Q704 290 704 370 V440 M610 362 L704 456 L798 362" fill="none" stroke="#000" stroke-width="64" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

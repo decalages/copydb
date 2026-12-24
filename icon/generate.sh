@@ -1,5 +1,6 @@
 #!/bin/bash
-# Regenerates copydb.icns, copydb.ico and copydb.png from copydb.svg. macOS only; needs Python.
+# Regenerates copydb.icns, copydb.ico and copydb.png from copydb.svg, tray.png
+# from tray.svg and tray-color.png from copydb.svg. macOS only; needs Python.
 set -euo pipefail
 cd "$(dirname "$0")"
 tmp=$(mktemp -d)
@@ -14,6 +15,8 @@ iconutil -c icns "$tmp/copydb.iconset" -o copydb.icns
 # Elsewhere than in the macOS app, the tile has no margin.
 sips --cropToHeightWidth 856 856 "$tmp/icon.png" --out "$tmp/tile.png" > /dev/null
 sips -z 256 256 "$tmp/tile.png" --out copydb.png > /dev/null
+sips -z 32 32 "$tmp/tile.png" --out tray-color.png > /dev/null
+sips -s format png tray.svg --out tray.png > /dev/null
 sizes="16 20 24 32 40 48 64 128 256"
 for size in $sizes; do
   sips -z $size $size "$tmp/tile.png" --out "$tmp/$size.png" > /dev/null
