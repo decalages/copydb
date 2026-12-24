@@ -3,6 +3,7 @@
 //! macOS uses a launch agent, Linux an autostart entry and Windows the `Run`
 //! key of the registry. All of them belong to the user and need no rights.
 
+#[cfg(not(windows))]
 use std::path::Path;
 
 use anyhow::Result;

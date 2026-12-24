@@ -70,7 +70,10 @@ pub async fn create(commands: Commands) -> Result<Tray> {
     let icon = Icon::from_rgba(image.into_raw(), width, height)?;
     let builder = TrayIconBuilder::new();
     // macOS colours a template to suit the menu bar.
-    let builder = if is_macos { builder.with_icon_templated(icon) } else { builder.with_icon(icon) };
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_icon_templated(icon);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(icon);
     let icon = builder
         .with_menu(Box::new(menu))
         // A click opens the menu in the macOS menu bar, and the app on Windows.
